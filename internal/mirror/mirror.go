@@ -246,7 +246,13 @@ func (ws *WeightedSelector) recoverWeights(recoveryRate float64) {
 					if m.EffectiveWeight > m.BaseWeight {
 						m.EffectiveWeight = m.BaseWeight
 					}
-					logger.Debug("mirror weight recovered", "url", m.URL, "old_weight", oldWeight, "new_weight", m.EffectiveWeight)
+					// Ensure weight can actually reach base weight if using percentage recovery
+					if m.EffectiveWeight >= (m.BaseWeight - recoveryRate) {
+						m.EffectiveWeight = m.BaseWeight
+					}
+					if m.EffectiveWeight == m.BaseWeight {
+						logger.Debug("mirror weight recovered", "url", m.URL, "old_weight", oldWeight, "new_weight", m.EffectiveWeight)
+					}
 					metrics.RecordMirrorRecovery()
 				}
 			}

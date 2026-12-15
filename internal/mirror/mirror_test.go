@@ -1064,3 +1064,24 @@ func TestWeightedSelector_SelectionDistribution(t *testing.T) {
 		t.Logf("Selection ratio of m2:m1 = %.2f (expected ~3.0)", ratio)
 	}
 }
+
+// Ensure a mirror weight can actually reach base weight after recovery cycles
+func TestWeightedSelector_Recovery_ReachesBaseWeight(t *testing.T) {
+	ws := NewWeightedSelector()
+	m := &Mirror{URL: "https://mirror.com", BaseWeight: 10.0, EffectiveWeight: 1.0}
+	ws.Add(m)
+
+	ws.StartRecovery(50*time.Millisecond, 0.5)
+	defer ws.Stop()
+
+	// Wait long enough for recovery to reach base weight
+	time.Sleep(1000 * time.Millisecond)
+
+	ws.mu.RLock()
+	finalWeight := m.EffectiveWeight
+	ws.mu.RUnlock()
+
+	if finalWeight < 9.9 || finalWeight > 10.0 {
+		t.Errorf("mirror weight should have recovered to base weight, got %f", finalWeight)
+	}
+}
