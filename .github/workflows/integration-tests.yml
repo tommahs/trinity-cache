@@ -53,4 +53,3 @@ jobs:
             git diff go.mod go.sum
             exit 1
           fi
-          fi
