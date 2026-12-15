@@ -30,6 +30,12 @@ jobs:
       - name: Run benchmark tests (collect baseline)
         run: go test -bench=. -benchmem -run=^$ ./... | tee benchmark.txt || true
 
+      - name: Upload benchmark.txt artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-txt
+          path: benchmark.txt
+
       - name: Check for data races
         run: go test -race ./...
 
@@ -46,4 +52,5 @@ jobs:
             echo "go.mod or go.sum is out of date"
             git diff go.mod go.sum
             exit 1
+          fi
           fi
