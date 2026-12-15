@@ -30,6 +30,12 @@ jobs:
       - name: Run benchmark tests (collect baseline)
         run: go test -bench=. -benchmem -run=^$ ./... | tee benchmark.txt || true
 
+      - name: Upload benchmark.txt artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-txt
+          path: benchmark.txt
+
       - name: Check for data races
         run: go test -race ./...
 
@@ -47,6 +53,12 @@ jobs:
             git diff go.mod go.sum
             exit 1
           fi
+
+      - name: Download benchmark.txt artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/download-artifact@v4
+        with:
+          name: benchmark-txt
 
       - name: Store benchmark results
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
