@@ -8,6 +8,7 @@ type Result struct {
 	Path     string
 	Size     int64
 	Checksum string // SHA256 checksum of the file
+	Mirror   *mirror.Mirror
 }
 
 // Downloader downloads packages from a given mirror.

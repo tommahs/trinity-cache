@@ -285,6 +285,50 @@ func TestHTTPDownloader_GetPackageStatus(t *testing.T) {
 	}
 }
 
+func TestHTTPDownloader_DatabaseRetryUsesSameMirror(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		request := requests.Add(1)
+		if request == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("database content"))
+	}))
+	defer server.Close()
+
+	selector := mirror.NewWeightedSelector()
+	dbMirror := &mirror.Mirror{
+		URL:             server.URL,
+		BaseWeight:      1,
+		EffectiveWeight: 1,
+	}
+	selector.Add(dbMirror)
+	selector.Add(&mirror.Mirror{
+		URL:             "http://unused.example",
+		BaseWeight:      1,
+		EffectiveWeight: 1,
+	})
+
+	cache := &MockCache{stored: make(map[string]bool)}
+	downloader, err := NewHTTPDownloader(selector, cache, t.TempDir(), 2, 30)
+	if err != nil {
+		t.Fatalf("NewHTTPDownloader failed: %v", err)
+	}
+
+	result, err := downloader.Download(dbMirror, "core/os/x86_64/core.db")
+	if err != nil {
+		t.Fatalf("database download failed: %v", err)
+	}
+	if result.Mirror != dbMirror {
+		t.Fatalf("database retry mirror = %v, want %v", result.Mirror, dbMirror)
+	}
+	if requests.Load() != 2 {
+		t.Fatalf("database request count = %d, want 2", requests.Load())
+	}
+}
+
 func TestHTTPDownloader_ConcurrentDownloads(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

@@ -203,11 +203,6 @@ func (s *HTTPServer) handlePacmanRequest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if reqInfo.isDatabaseSignature {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-
 	// Route to appropriate handler
 	if reqInfo.isRepoFile {
 		s.handlePacmanRepoFile(w, reqInfo)
