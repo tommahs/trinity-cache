@@ -112,7 +112,7 @@ func (hd *HTTPDownloader) Download(m *mirror.Mirror, pkgPath string) (*Result, e
 		if err == nil {
 			// Mark mirror as penalized after use
 			hd.selector.Penalize(currentMirror, 0.5)
-			logger.Info("package downloaded successfully", "url", currentMirror.URL, "path", pkgPath)
+			logger.Info("package downloaded successfully", "mirror", currentMirror.URL, "path", pkgPath)
 			// Record successful download with byte size
 			timer.RecordSuccess(result.Size)
 			return result, nil

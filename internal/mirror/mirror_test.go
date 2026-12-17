@@ -2,12 +2,64 @@ package mirror
 
 import (
 	"fmt"
+	"io"
+	"log/slog"
 	"math"
+	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tommahs/trinity-cache/internal/logger"
 )
+
+func captureMirrorLogs(t *testing.T, fn func()) string {
+	t.Helper()
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("create output pipe: %v", err)
+	}
+	originalStdout := os.Stdout
+	os.Stdout = w
+	logger.SetLevel(slog.LevelDebug)
+
+	fn()
+
+	if err := w.Close(); err != nil {
+		t.Fatalf("close output pipe: %v", err)
+	}
+	os.Stdout = originalStdout
+	logger.SetLevel(slog.LevelInfo)
+
+	output, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read captured logs: %v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatalf("close output pipe reader: %v", err)
+	}
+	return string(output)
+}
+
+func TestWeightedSelector_MirrorStructuredField(t *testing.T) {
+	output := captureMirrorLogs(t, func() {
+		ws := NewWeightedSelector()
+		m := &Mirror{URL: "https://mirror.example.com", BaseWeight: 1.0, EffectiveWeight: 1.0}
+		ws.Add(m)
+		_, _ = ws.Select()
+		ws.Penalize(m, 0.5)
+	})
+
+	if !strings.Contains(output, "mirror=https://mirror.example.com") {
+		t.Errorf("logs do not use mirror field: %q", output)
+	}
+	if strings.Contains(output, "url=https://mirror.example.com") {
+		t.Errorf("logs use legacy url field: %q", output)
+	}
+}
 
 func TestMirror_InFlightDownloads(t *testing.T) {
 	tests := []struct {
