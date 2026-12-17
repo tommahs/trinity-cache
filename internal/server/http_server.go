@@ -175,12 +175,13 @@ func (s *HTTPServer) SetFetchManager(fm *downloader.FetchManager) {
 
 // pacmanRequestInfo holds parsed pacman request information
 type pacmanRequestInfo struct {
-	repo       string
-	arch       string
-	filename   string
-	isRepoFile bool
-	pkgName    string
-	version    string
+	repo                string
+	arch                string
+	filename            string
+	isRepoFile          bool
+	isDatabaseSignature bool
+	pkgName             string
+	version             string
 }
 
 // handlePacmanRequest handles Arch Linux pacman package requests
@@ -198,6 +199,11 @@ func (s *HTTPServer) handlePacmanRequest(w http.ResponseWriter, r *http.Request)
 	// Parse and validate request
 	reqInfo, err := s.parsePacmanRequest(r.URL.Path)
 	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+
+	if reqInfo.isDatabaseSignature {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -226,8 +232,15 @@ func (s *HTTPServer) parsePacmanRequest(path string) (*pacmanRequestInfo, error)
 		filename: parts[len(parts)-1],
 	}
 
+	info.isDatabaseSignature = strings.HasSuffix(info.filename, ".db.sig")
+
+	packageFilename := info.filename
+	if strings.HasSuffix(packageFilename, ".pkg.tar.zst.sig") {
+		packageFilename = strings.TrimSuffix(packageFilename, ".sig")
+	}
+
 	// Determine if this is a package file or repo file
-	info.isRepoFile = !strings.HasSuffix(info.filename, ".pkg.tar.zst")
+	info.isRepoFile = !strings.HasSuffix(packageFilename, ".pkg.tar.zst")
 
 	if info.isRepoFile {
 		// Repo files: /{repo}/os/{arch}/{filename}
@@ -243,7 +256,7 @@ func (s *HTTPServer) parsePacmanRequest(path string) (*pacmanRequestInfo, error)
 		info.arch = parts[2]
 
 		// Parse package name and version
-		pkgName, version, err := s.parsePackageName(info.filename, info.arch)
+		pkgName, version, err := s.parsePackageName(packageFilename, info.arch)
 		if err != nil {
 			return nil, fmt.Errorf("invalid package format: %w", err)
 		}

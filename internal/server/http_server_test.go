@@ -367,6 +367,54 @@ func TestHTTPServer_HandlePacmanRequest_InvalidFormat(t *testing.T) {
 	}
 }
 
+func TestHTTPServer_ParsePacmanRequest_DatabaseSignature(t *testing.T) {
+	cacheManager, _ := cache.NewFilesystemCache(t.TempDir())
+	server, _ := NewHTTPServer(cacheManager, ":0", 30, 30)
+
+	info, err := server.parsePacmanRequest("/core/os/x86_64/core.db.sig")
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	if !info.isDatabaseSignature {
+		t.Error("expected .db.sig request to be identified as a database signature")
+	}
+}
+
+func TestHTTPServer_HandlePacmanRequest_DatabaseSignatureNotFetched(t *testing.T) {
+	cacheManager, _ := cache.NewFilesystemCache(t.TempDir())
+	server, _ := NewHTTPServer(cacheManager, ":0", 30, 30)
+
+	for _, filename := range []string{"core.db.sig", "extra.db.sig", "multilib.db.sig"} {
+		req := httptest.NewRequest(http.MethodGet, "/core/os/x86_64/"+filename, nil)
+		w := httptest.NewRecorder()
+
+		server.handlePacmanRequest(w, req)
+
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s: expected 404, got %d", filename, w.Code)
+		}
+	}
+}
+
+func TestHTTPServer_ParsePacmanRequest_PackageSignature(t *testing.T) {
+	cacheManager, _ := cache.NewFilesystemCache(t.TempDir())
+	server, _ := NewHTTPServer(cacheManager, ":0", 30, 30)
+
+	info, err := server.parsePacmanRequest("/core/os/x86_64/linux-6.7.1-1-x86_64.pkg.tar.zst.sig")
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	if info.isRepoFile {
+		t.Error("package signature should not be classified as a repository metadata file")
+	}
+	if info.isDatabaseSignature {
+		t.Error("package signature should not be classified as a database signature")
+	}
+	if info.pkgName == "" || info.version == "" {
+		t.Errorf("package signature should retain parsed package metadata, got name=%q version=%q", info.pkgName, info.version)
+	}
+}
+
 func TestHTTPServer_HandlePacmanRequest_MethodNotAllowed(t *testing.T) {
 	tempDir := t.TempDir()
 	cacheManager, err := cache.NewFilesystemCache(tempDir)
