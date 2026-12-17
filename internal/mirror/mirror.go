@@ -88,7 +88,7 @@ func (ws *WeightedSelector) Add(m *Mirror) {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
 	ws.mirrors = append(ws.mirrors, m)
-	logger.Debug("mirror registered", "url", m.URL, "base_weight", m.BaseWeight)
+	logger.Debug("mirror registered", "mirror", m.URL, "base_weight", m.BaseWeight)
 }
 
 // List returns the currently known mirrors.
@@ -129,7 +129,7 @@ func (ws *WeightedSelector) Select() (*Mirror, error) {
 		return nil, fmt.Errorf("no mirror with positive weight available")
 	}
 
-	logger.Debug("mirror selected", "url", selected.URL, "effective_weight", selected.EffectiveWeight, "score", maxScore)
+	logger.Debug("mirror selected", "mirror", selected.URL, "effective_weight", selected.EffectiveWeight, "score", maxScore)
 	metrics.RecordMirrorSelection()
 	return selected, nil
 }
@@ -191,7 +191,7 @@ func (ws *WeightedSelector) Penalize(m *Mirror, penalty float64) {
 		m.EffectiveWeight = 0
 	}
 	m.LastUsed = time.Now()
-	logger.Debug("mirror penalized", "url", m.URL, "old_weight", oldWeight, "new_weight", m.EffectiveWeight, "penalty", penalty)
+	logger.Debug("mirror penalized", "mirror", m.URL, "old_weight", oldWeight, "new_weight", m.EffectiveWeight, "penalty", penalty)
 	metrics.RecordMirrorPenalty()
 }
 
@@ -251,7 +251,7 @@ func (ws *WeightedSelector) recoverWeights(recoveryRate float64) {
 						m.EffectiveWeight = m.BaseWeight
 					}
 					if m.EffectiveWeight == m.BaseWeight {
-						logger.Debug("mirror weight recovered", "url", m.URL, "old_weight", oldWeight, "new_weight", m.EffectiveWeight)
+						logger.Debug("mirror weight recovered", "mirror", m.URL, "old_weight", oldWeight, "new_weight", m.EffectiveWeight)
 					}
 					metrics.RecordMirrorRecovery()
 				}
