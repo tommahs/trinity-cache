@@ -104,8 +104,8 @@ func (ws *WeightedSelector) List() []*Mirror {
 // recent usage, and in-flight download count. Returns an error if no mirrors
 // are available or none have positive weight.
 func (ws *WeightedSelector) Select() (*Mirror, error) {
-	ws.mu.RLock()
-	defer ws.mu.RUnlock()
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
 
 	if len(ws.mirrors) == 0 {
 		logger.Warn("mirror selection failed", "reason", "no mirrors available")
@@ -129,6 +129,9 @@ func (ws *WeightedSelector) Select() (*Mirror, error) {
 		return nil, fmt.Errorf("no mirror with positive weight available")
 	}
 
+	// Reserve the selected mirror while the selection lock is held. This makes
+	// concurrent scheduling observe reservations atomically.
+	selected.AddInFlightDownload()
 	logger.Debug("mirror selected", "mirror", selected.URL, "effective_weight", selected.EffectiveWeight, "score", maxScore)
 	metrics.RecordMirrorSelection()
 	return selected, nil
@@ -169,7 +172,7 @@ func (ws *WeightedSelector) calculateScore(m *Mirror, now time.Time) float64 {
 	// 0 in-flight downloads = penalty of 0 (no penalty)
 	// 1 in-flight download = small penalty (~0.01 reduction)
 	// 10 in-flight downloads = moderate penalty (~0.1 reduction)
-	inFlightPenalty := float64(m.InFlightDownloads) * 0.01
+	inFlightPenalty := float64(m.GetInFlightDownloadCount()) * 0.01
 
 	// Combine factors: weight * usage-boost / in-flight-penalty
 	score := m.EffectiveWeight * (1 + timeSinceLastUseBoost) / (1 + inFlightPenalty)

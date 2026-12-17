@@ -110,7 +110,16 @@ func (hd *HTTPDownloader) Download(m *mirror.Mirror, pkgPath string) (*Result, e
 			}
 		}
 
+		// Select reserves mirrors atomically. Direct callers may not have
+		// selected a mirror first, so ensure this attempt owns a reservation.
+		if currentMirror.GetInFlightDownloadCount() == 0 {
+			currentMirror.AddInFlightDownload()
+		}
+
 		result, err := hd.downloadFromMirror(currentMirror, pkgPath)
+		// Every attempt reserves exactly one active-download slot and must
+		// release it before the next attempt or return.
+		currentMirror.RemoveInFlightDownload()
 		if err == nil {
 			// Mark mirror as penalized after use
 			hd.selector.Penalize(currentMirror, 0.5)
@@ -138,11 +147,6 @@ func (hd *HTTPDownloader) downloadFromMirror(
 	m *mirror.Mirror,
 	pkgPath string,
 ) (res *Result, err error) {
-
-	// Mark download as in-flight
-	m.AddInFlightDownload()
-	defer m.RemoveInFlightDownload()
-
 	url := fmt.Sprintf("%s/%s", m.URL, pkgPath)
 
 	// Create temp file
