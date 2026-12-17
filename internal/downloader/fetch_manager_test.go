@@ -644,3 +644,82 @@ func TestFetchVersion_PenaltyOnFailure(t *testing.T) {
 		t.Errorf("expected penalty to be applied on download failure")
 	}
 }
+
+func TestFetchVersion_DatabaseSignatureUsesDatabaseMirror(t *testing.T) {
+	downloader := newMockFetchProbe()
+	selector := newMockFetchSelector()
+	tracker := newMockVersionTracker()
+	manager, err := NewFetchManager(downloader, selector, tracker)
+	if err != nil {
+		t.Fatalf("NewFetchManager failed: %v", err)
+	}
+
+	dbMirror := &mirror.Mirror{
+		URL:             "http://db-mirror.local",
+		BaseWeight:      1,
+		EffectiveWeight: 1,
+	}
+	selector.mirror = dbMirror
+
+	if _, err := manager.FetchVersion("core", "core.db", "core/os/x86_64/core.db"); err != nil {
+		t.Fatalf("database download failed: %v", err)
+	}
+
+	assigned := manager.MirrorAssignment("core/os/x86_64/core.db.sig")
+	if assigned != dbMirror {
+		t.Fatalf("signature mirror = %v, want database mirror %v", assigned, dbMirror)
+	}
+
+	if _, err := manager.FetchVersion("core", "core.db.sig", "core/os/x86_64/core.db.sig"); err != nil {
+		t.Fatalf("signature download failed: %v", err)
+	}
+}
+
+func TestFetchVersion_DatabaseSignatureRequiresParentAssignment(t *testing.T) {
+	downloader := newMockFetchProbe()
+	selector := newMockFetchSelector()
+	tracker := newMockVersionTracker()
+	manager, err := NewFetchManager(downloader, selector, tracker)
+	if err != nil {
+		t.Fatalf("NewFetchManager failed: %v", err)
+	}
+
+	if _, err := manager.FetchVersion("core", "core.db.sig", "core/os/x86_64/core.db.sig"); err == nil {
+		t.Fatal("expected signature fetch without a database assignment to fail")
+	}
+	if selector.GetPenaltyCalls() != 0 {
+		t.Fatal("signature fetch without an assignment should not select or penalize a mirror")
+	}
+}
+
+func TestFetchVersion_DatabaseAssignmentConcurrent(t *testing.T) {
+	downloader := newMockFetchProbe()
+	selector := newMockFetchSelector()
+	tracker := newMockVersionTracker()
+	manager, err := NewFetchManager(downloader, selector, tracker)
+	if err != nil {
+		t.Fatalf("NewFetchManager failed: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, err := manager.FetchVersion("core", "core.db", "core/os/x86_64/core.db")
+		errs <- err
+	}()
+	go func() {
+		defer wg.Done()
+		_, err := manager.FetchVersion("core", "core.db.sig", "core/os/x86_64/core.db.sig")
+		errs <- err
+	}()
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Errorf("concurrent database/signature fetch failed: %v", err)
+		}
+	}
+}

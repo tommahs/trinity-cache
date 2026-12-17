@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +19,8 @@ type FetchManager struct {
 	inProgressMu   sync.Mutex
 	inProgress     map[string]bool // key: "name:version"
 	lastCheckTimes map[string]time.Time
+	assignmentMu   sync.RWMutex
+	assignments    map[string]*mirror.Mirror
 }
 
 // VersionTracker interface for tracking available versions
@@ -39,6 +42,7 @@ func NewFetchManager(downloader Downloader, selector mirror.Selector, tracker Ve
 		tracker:        tracker,
 		inProgress:     make(map[string]bool),
 		lastCheckTimes: make(map[string]time.Time),
+		assignments:    make(map[string]*mirror.Mirror),
 	}, nil
 }
 
@@ -104,11 +108,34 @@ func (fm *FetchManager) FetchVersion(name, version, pkgPath string) (*Result, er
 		fm.inProgressMu.Unlock()
 	}()
 
-	// Select a mirror
-	m, err := fm.selector.Select()
-	if err != nil {
-		logger.Warn("failed to select mirror for on-demand fetch", "name", name, "version", version, "error", err)
-		return nil, fmt.Errorf("no mirrors available: %w", err)
+	parentPath, signaturePath, isRepositoryDatabase := repositoryDatabasePaths(pkgPath)
+
+	// Repository database signatures must never trigger independent mirror
+	// selection. They are eligible only after the database has an assignment.
+	m := fm.mirrorAssignment(signaturePath)
+	if isRepositoryDatabase && strings.HasSuffix(pkgPath, ".db.sig") && m == nil {
+		m = fm.mirrorAssignment(parentPath)
+	}
+	if isRepositoryDatabase && strings.HasSuffix(pkgPath, ".db.sig") && m == nil {
+		m = fm.waitForMirrorAssignment(parentPath)
+	}
+
+	if m == nil {
+		if isRepositoryDatabase && strings.HasSuffix(pkgPath, ".db.sig") {
+			return nil, fmt.Errorf("database signature has no mirror assignment: %s", pkgPath)
+		}
+		var err error
+		m, err = fm.selector.Select()
+		if err != nil {
+			logger.Warn("failed to select mirror for on-demand fetch", "name", name, "version", version, "error", err)
+			return nil, fmt.Errorf("no mirrors available: %w", err)
+		}
+	}
+
+	if isRepositoryDatabase {
+		fm.Associate(parentPath, signaturePath)
+		fm.setMirrorAssignment(parentPath, m)
+		fm.setMirrorAssignment(signaturePath, m)
 	}
 
 	logger.Info("fetching package on-demand", "name", name, "version", version, "mirror", m.URL)
@@ -121,6 +148,16 @@ func (fm *FetchManager) FetchVersion(name, version, pkgPath string) (*Result, er
 		return nil, fmt.Errorf("download failed: %w", err)
 	}
 
+	if isRepositoryDatabase {
+		downloadedMirror := m
+		if result != nil && result.Mirror != nil {
+			downloadedMirror = result.Mirror
+		}
+		fm.Associate(parentPath, signaturePath)
+		fm.setMirrorAssignment(parentPath, downloadedMirror)
+		fm.setMirrorAssignment(signaturePath, downloadedMirror)
+	}
+
 	// Update version tracker
 	if err := fm.tracker.Update(name, version); err != nil {
 		logger.Warn("failed to update version tracker", "name", name, "version", version, "error", err)
@@ -130,6 +167,82 @@ func (fm *FetchManager) FetchVersion(name, version, pkgPath string) (*Result, er
 	fm.selector.Penalize(m, 0.3)
 
 	return result, nil
+}
+
+// repositoryDatabasePaths returns the database and signature paths for a
+// repository database resource. Non-database resources return no association.
+func repositoryDatabasePaths(pkgPath string) (parentPath, signaturePath string, isDatabase bool) {
+	normalized := "/" + strings.TrimPrefix(strings.TrimSpace(pkgPath), "/")
+	if strings.HasSuffix(normalized, ".db.sig") {
+		parentPath = strings.TrimSuffix(normalized, ".sig")
+		signaturePath = normalized
+		return parentPath, signaturePath, true
+	}
+	if strings.HasSuffix(normalized, ".db") {
+		parentPath = normalized
+		signaturePath = normalized + ".sig"
+		return parentPath, signaturePath, true
+	}
+	return "", "", false
+}
+
+// Associate records that two repository resources share one mirror assignment.
+func (fm *FetchManager) Associate(parentPath, relatedPath string) {
+	parentPath = "/" + strings.TrimPrefix(strings.TrimSpace(parentPath), "/")
+	relatedPath = "/" + strings.TrimPrefix(strings.TrimSpace(relatedPath), "/")
+	if parentPath == "/" || relatedPath == "/" {
+		return
+	}
+
+	fm.assignmentMu.Lock()
+	defer fm.assignmentMu.Unlock()
+
+	assigned := fm.assignments[parentPath]
+	if assigned == nil {
+		assigned = fm.assignments[relatedPath]
+	}
+	if assigned == nil {
+		return
+	}
+	fm.assignments[parentPath] = assigned
+	fm.assignments[relatedPath] = assigned
+}
+
+// MirrorAssignment returns the mirror assigned to a repository resource.
+func (fm *FetchManager) MirrorAssignment(resourcePath string) *mirror.Mirror {
+	normalized := "/" + strings.TrimPrefix(strings.TrimSpace(resourcePath), "/")
+	return fm.mirrorAssignment(normalized)
+}
+
+func (fm *FetchManager) mirrorAssignment(resourcePath string) *mirror.Mirror {
+	if resourcePath == "" {
+		return nil
+	}
+	normalized := "/" + strings.TrimPrefix(strings.TrimSpace(resourcePath), "/")
+	fm.assignmentMu.RLock()
+	defer fm.assignmentMu.RUnlock()
+	return fm.assignments[normalized]
+}
+
+func (fm *FetchManager) waitForMirrorAssignment(resourcePath string) *mirror.Mirror {
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if m := fm.mirrorAssignment(resourcePath); m != nil {
+			return m
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return nil
+}
+
+func (fm *FetchManager) setMirrorAssignment(resourcePath string, m *mirror.Mirror) {
+	if m == nil {
+		return
+	}
+	normalized := "/" + strings.TrimPrefix(strings.TrimSpace(resourcePath), "/")
+	fm.assignmentMu.Lock()
+	fm.assignments[normalized] = m
+	fm.assignmentMu.Unlock()
 }
 
 // CheckForUpdates checks all known packages for newer versions

@@ -7,7 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
-	// "sync"
+	"strings"
 	"time"
 
 	"github.com/tommahs/trinity-cache/internal/logger"
@@ -96,9 +96,11 @@ func (hd *HTTPDownloader) Download(m *mirror.Mirror, pkgPath string) (*Result, e
 
 	var lastErr error
 	for attempt := 0; attempt < hd.retries; attempt++ {
-		// If this is a retry, select a different mirror
+		// Repository databases and detached signatures share a mirror assignment.
+		// Retrying them on another mirror would make related resources inconsistent.
 		var currentMirror = m
-		if attempt > 0 {
+		isRepositoryDatabase := strings.HasSuffix(pkgPath, ".db") || strings.HasSuffix(pkgPath, ".db.sig")
+		if attempt > 0 && !isRepositoryDatabase {
 			selected, err := hd.selector.Select()
 			if err != nil {
 				logger.Warn("failed to select mirror on retry", "attempt", attempt, "error", err)
@@ -113,6 +115,7 @@ func (hd *HTTPDownloader) Download(m *mirror.Mirror, pkgPath string) (*Result, e
 			// Mark mirror as penalized after use
 			hd.selector.Penalize(currentMirror, 0.5)
 			logger.Info("package downloaded successfully", "mirror", currentMirror.URL, "path", pkgPath)
+			result.Mirror = currentMirror
 			// Record successful download with byte size
 			timer.RecordSuccess(result.Size)
 			return result, nil
