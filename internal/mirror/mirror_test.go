@@ -967,6 +967,36 @@ func TestWeightedSelector_SelectWithAllZeroWeights(t *testing.T) {
 	}
 }
 
+func TestWeightedSelector_SelectReservesMirrors(t *testing.T) {
+	ws := NewWeightedSelector()
+	m1 := &Mirror{URL: "https://mirror1.com", BaseWeight: 1, EffectiveWeight: 1}
+	m2 := &Mirror{URL: "https://mirror2.com", BaseWeight: 1, EffectiveWeight: 1}
+	ws.Add(m1)
+	ws.Add(m2)
+
+	first, err := ws.Select()
+	if err != nil {
+		t.Fatalf("first Select() returned error: %v", err)
+	}
+	second, err := ws.Select()
+	if err != nil {
+		t.Fatalf("second Select() returned error: %v", err)
+	}
+
+	if first == second {
+		t.Fatalf("concurrent selections reserved the same mirror %q", first.URL)
+	}
+	if m1.GetInFlightDownloadCount()+m2.GetInFlightDownloadCount() != 2 {
+		t.Fatalf("expected 2 active reservations")
+	}
+
+	first.RemoveInFlightDownload()
+	second.RemoveInFlightDownload()
+	if m1.GetInFlightDownloadCount()+m2.GetInFlightDownloadCount() != 0 {
+		t.Fatalf("reservations were not released")
+	}
+}
+
 func TestWeightedSelector_RecoveryStability(t *testing.T) {
 	ws := NewWeightedSelector()
 	m := &Mirror{URL: "https://mirror.com", BaseWeight: 10.0, EffectiveWeight: 10.0}

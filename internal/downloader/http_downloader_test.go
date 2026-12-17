@@ -329,6 +329,53 @@ func TestHTTPDownloader_DatabaseRetryUsesSameMirror(t *testing.T) {
 	}
 }
 
+func TestHTTPDownloader_DownloadReleasesReservationOnSuccess(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("package content"))
+	}))
+	defer server.Close()
+
+	selector := mirror.NewWeightedSelector()
+	m := &mirror.Mirror{URL: server.URL, BaseWeight: 1, EffectiveWeight: 1}
+	selector.Add(m)
+	downloader, err := NewHTTPDownloader(selector, &MockCache{stored: make(map[string]bool)}, t.TempDir(), 2, 30)
+	if err != nil {
+		t.Fatalf("NewHTTPDownloader failed: %v", err)
+	}
+
+	_, err = downloader.Download(m, "test.pkg")
+	if err != nil {
+		t.Fatalf("download failed: %v", err)
+	}
+	if got := m.GetInFlightDownloadCount(); got != 0 {
+		t.Fatalf("active reservation count after success = %d, want 0", got)
+	}
+}
+
+func TestHTTPDownloader_DownloadReleasesReservationOnFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	selector := mirror.NewWeightedSelector()
+	m := &mirror.Mirror{URL: server.URL, BaseWeight: 1, EffectiveWeight: 1}
+	selector.Add(m)
+	downloader, err := NewHTTPDownloader(selector, &MockCache{stored: make(map[string]bool)}, t.TempDir(), 2, 30)
+	if err != nil {
+		t.Fatalf("NewHTTPDownloader failed: %v", err)
+	}
+
+	_, err = downloader.Download(m, "missing.pkg")
+	if err == nil {
+		t.Fatal("expected download failure")
+	}
+	if got := m.GetInFlightDownloadCount(); got != 0 {
+		t.Fatalf("active reservation count after failure = %d, want 0", got)
+	}
+}
+
 func TestHTTPDownloader_ConcurrentDownloads(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
